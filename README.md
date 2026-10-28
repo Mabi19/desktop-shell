@@ -15,19 +15,15 @@ Required things:
 - json-glib
 - gsound
 - cmark
-- Hyprland (0.53+)
+- Hyprland (0.56+ with Lua config)
 - GNOME System Monitor
 - pavucontrol
 - nm-connection-editor
 
 ## Installation
 Included is a `meson.build` file allowing this project to be built and installed with Meson.
-A Hyprland configuration file should be sourced from `(INSTALL PREFIX)/share/mabi-shell/hyprland.conf`
+A Hyprland configuration file should be required from `(INSTALL PREFIX)/share/mabi-shell/hyprland.lua`
 (where `INSTALL_PREFIX` is `/usr/local` by default)
-
-and sourcing the Hyprland configuration directly from the source directory.
-
-In the future, I may make a PKGBUILD for this or something.
 
 ## Configuration
 This isn't particularly customizable, but some options do exist (they should live in `~/.config/mabi-shell/config.json`).

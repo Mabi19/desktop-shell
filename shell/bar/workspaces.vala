@@ -120,7 +120,7 @@ class WorkspaceBox : Gtk.Box {
         // workspace.activate();
         // Instead, Manually calling hyprctl like this makes it work properly.
         try {
-            Process.spawn_command_line_sync(@"hyprctl dispatch workspace $(workspace.name)", null, null, null);
+            Process.spawn_command_line_sync(@"hyprctl dispatch 'hl.dsp.focus({ workspace = \"$(workspace.name)\" })'", null, null, null);
         } catch (SpawnError e) {
             critical("SpawnError: %s", e.message);
         }
