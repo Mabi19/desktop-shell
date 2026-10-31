@@ -37,5 +37,5 @@ style_context_shim_dep = meson.get_compiler('vala').find_library('style-context-
 
 subdir('shell')
 
-install_data(files('hyprland.conf'), install_dir: pkgdatadir)
+install_data(files('hyprland.lua'), install_dir: pkgdatadir)
 install_data(files('mabictl.sh'), rename: 'mabictl', install_dir: bindir)

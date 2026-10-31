@@ -65,6 +65,11 @@ The "color" type accepts #rrggbb\[aa\], rgb\[a\](), hsl\[a\](), and named colors
 In addition, if a `~/.config/mabi-shell/overrides.css` file exists, it will be loaded as extra CSS
 if you want to customize further (but this is in no way stable and may change at any time)
 
+### Scripting the OSD
+The OSD is fully scriptable via `mabictl osd`. You can, for example, use this to implement a Caps Lock indicator by binding a shell script to it with the locked, release, non_consuming, transparent, ignore_mods, dont_inhibit and submap_universal flags.
+
+In addition, there are some helpers to change volume/brightness and display OSD for the new value: `mabictl <volume/brightness> <up/down>`.
+
 ### Notification rules
 These allow for making modifications to matched notifications.
 They're mostly useful for selecting the layout you want, but they can modify most notification properties.
