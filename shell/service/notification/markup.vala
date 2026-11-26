@@ -12,7 +12,14 @@ class TextToken : Token, Object {
     }
 
     public FormattingNode to_node() {
-        return new FormattingNode(TEXT, data);
+        // Decode ampersands last so escaped entities (e.g. "&amp;lt;") are not decoded twice.
+        var decoded = data.replace("&lt;", "<")
+                      .replace("&gt;", ">")
+                      .replace("&quot;", "\"")
+                      .replace("&apos;", "'")
+                      .replace("&amp;", "&");
+
+        return new FormattingNode(TEXT, decoded);
     }
 
     public string repr() {
@@ -195,7 +202,9 @@ FormattedText parse_standard(string raw_markup) {
             switch (tag.tag_name) {
             case "a":
             case "img":
-                // completely ignore hyperlinks and images
+            case "span":
+                // ignore these tags and their attributes, but preserve their contents.
+                // span is non-standard, but hyprpicker sends it
                 continue;
             case "b":
             case "i":
