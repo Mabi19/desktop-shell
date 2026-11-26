@@ -26,6 +26,10 @@ class ShellIPCService : Object {
             var service = IdleService.get_default();
             service.inhibit = !service.inhibit;
             return "ok";
+        case "side-panel":
+            return handle_side_panel(args);
+        case "bar-above-fullscreen":
+            return handle_bar_above_fullscreen(args);
         case "block":
             return handle_block(args);
         case "help":
@@ -217,6 +221,68 @@ class ShellIPCService : Object {
         return "ok";
     }
 
+    private string handle_side_panel(string[] args) {
+        if (args.length != 3) {
+            return "usage: side-panel <show|hide|toggle> <monitor>";
+        }
+
+        foreach (var entry in MabiShell.instance.windows.entries) {
+            if (entry.key.connector != args[2]) {
+                continue;
+            }
+
+            var window = entry.value.first_match((win) => win is RightPopupWindow);
+            if (window == null) {
+                return "error: side panel not found";
+            }
+
+            var side_panel = (RightPopupWindow)window;
+            switch (args[1]) {
+            case "show":
+                side_panel.side_panel_shown = true;
+                break;
+            case "hide":
+                side_panel.side_panel_shown = false;
+                break;
+            case "toggle":
+                side_panel.side_panel_shown = !side_panel.side_panel_shown;
+                break;
+            default:
+                return "error: unknown side panel command";
+            }
+            return "ok";
+        }
+
+        return "error: monitor not found";
+    }
+
+    private string handle_bar_above_fullscreen(string[] args) {
+        if (args.length != 2) {
+            return "usage: bar-above-fullscreen <show|hide>";
+        }
+
+        bool above_fullscreen;
+        switch (args[1]) {
+        case "show":
+            above_fullscreen = true;
+            break;
+        case "hide":
+            above_fullscreen = false;
+            break;
+        default:
+            return "error: unknown bar above fullscreen command";
+        }
+
+        foreach (var windows in MabiShell.instance.windows.values) {
+            foreach (var window in windows) {
+                if (window is Bar) {
+                    ((Bar)window).above_fullscreen = above_fullscreen;
+                }
+            }
+        }
+        return "ok";
+    }
+
     private string handle_block(string[] args) {
         if (args.length != 2) {
             return "usage: block <duration>";
@@ -233,14 +299,16 @@ class ShellIPCService : Object {
     private string handle_help(string[] args) {
         if (args.length == 1) {
             return """Available commands:
-    inspect      - launch the GTK inspector
-    quit         - quit mabi-shell gracefully
-    inhibit-idle - toggle the idle inhibitor
-    volume       - change volume and trigger OSD
-    brightness   - change brightness and trigger OSD
-    osd          - trigger OSD manually
-    block        - block the main thread for a moment
-    help         - show this information; use help <command> for more information about it""";
+    inspect              - launch the GTK inspector
+    quit                 - quit mabi-shell gracefully
+    inhibit-idle         - toggle the idle inhibitor
+    side-panel           - show, hide, or toggle a monitor's side panel
+    bar-above-fullscreen - show or hide all bars above fullscreen windows
+    volume               - change volume and trigger OSD
+    brightness           - change brightness and trigger OSD
+    osd                  - trigger OSD manually
+    block                - block the main thread for a moment
+    help                 - show this information; use help <command> for more information about it""";
         }
 
         switch (args[1]) {
@@ -250,6 +318,12 @@ class ShellIPCService : Object {
             return "-- quit --\nQuit mabi-shell gracefully.";
         case "inhibit-idle":
             return "-- inhibit-idle --\nToggle the idle inhibitor.";
+        case "side-panel":
+            return """-- side-panel <show|hide|toggle> <monitor> --
+Show, hide, or toggle the side panel on the monitor with the given connector name.""";
+        case "bar-above-fullscreen":
+            return """-- bar-above-fullscreen <show|hide> --
+Show or hide all bars above fullscreen windows by switching them between the overlay and top layers.""";
         case "volume":
             return """--
 volume <up|down> [amount]

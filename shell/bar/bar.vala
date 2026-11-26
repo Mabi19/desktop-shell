@@ -1,6 +1,31 @@
 class Bar : Astal.Window {
     internal Config config { get; private set; }
 
+    public bool above_fullscreen {
+        get { return layer == Astal.Layer.OVERLAY; }
+        set {
+            var new_layer = value ? Astal.Layer.OVERLAY : Astal.Layer.TOP;
+            if (layer == new_layer) {
+                return;
+            }
+            layer = new_layer;
+
+            // gtk4-layer-shell defers this change to GTK's next commit. A bar hidden by
+            // fullscreen may not receive frame callbacks, so that commit never happens.
+            // We're outside GTK's frame painting code here, so there is no partial frame
+            // to accidentally commit.
+            var surface = get_surface() as Gdk.Wayland.Surface;
+            if (surface == null) {
+                return;
+            }
+            surface.get_wl_surface().commit();
+            var wayland_display = surface.get_display() as Gdk.Wayland.Display;
+            if (wayland_display != null) {
+                wayland_display.get_wl_display().flush();
+            }
+        }
+    }
+
     static construct {
         typeof(CpuIndicator).ensure();
         typeof(MemoryIndicator).ensure();
