@@ -16,7 +16,7 @@ class SidePanel : Gtk.Box {
     }
 
     [GtkChild]
-    private unowned Gtk.Calendar calendar;
+    private unowned CompactCalendar calendar;
 
     [GtkChild]
     private unowned Gtk.ToggleButton dnd_button;
@@ -24,6 +24,7 @@ class SidePanel : Gtk.Box {
     static construct {
         set_css_name("side-panel");
         typeof(PreciseClock).ensure();
+        typeof(CompactCalendar).ensure();
         typeof(NotificationList).ensure();
     }
 

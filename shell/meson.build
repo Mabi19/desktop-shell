@@ -87,6 +87,7 @@ shell_src = files(
     'service/system-usage.vala',
     'service/time.vala',
     'service/wifi-network.vala',
+    'side-panel/calendar.vala',
     'side-panel/notification-list.vala',
     'side-panel/notification-widget.vala',
     'side-panel/precise-clock.vala',

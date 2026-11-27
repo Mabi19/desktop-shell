@@ -68,7 +68,48 @@ side-panel {
     }
 
     .calendar {
-        border: none;
+        background-color: var(--view-bg-color);
         border-radius: 8px;
+        border: none;
+
+        .navigation {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0;
+            border-radius: 0;
+        }
+
+        .day-grid {
+            padding: 2px;
+        }
+
+        .weekday {
+            padding: 2px;
+            opacity: 0.7;
+        }
+
+        .day {
+            padding: 2px;
+            border: none;
+            border-radius: 6px;
+            outline: none;
+            background: transparent;
+            font-weight: normal;
+            transition: none;
+
+            &.other-month {
+                opacity: 0.4;
+            }
+
+            &.today {
+                padding: 0;
+                border: 2px solid var(--border-color);
+            }
+
+            &.selected {
+                background-color: var(--accent-bg-color);
+                color: var(--accent-fg-color);
+            }
+        }
     }
 }

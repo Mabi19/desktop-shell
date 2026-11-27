@@ -8,10 +8,8 @@ template $SidePanel: Gtk.Box {
         active: bind template.active;
     }
 
-    Calendar calendar {
-        styles [
-            "calendar",
-        ]
+    $CompactCalendar calendar {
+        halign: start;
     }
 
     Box {
