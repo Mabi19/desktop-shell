@@ -79,8 +79,8 @@ side-panel {
             border-radius: 0;
         }
 
-        .day-grid {
-            padding: 2px;
+        .animation-bin {
+            margin: 2px;
         }
 
         .weekday {
@@ -95,7 +95,7 @@ side-panel {
             outline: none;
             background: transparent;
             font-weight: normal;
-            transition: none;
+            transition: background-color 200ms ease-out, color 200ms ease-out, opacity 200ms ease-out, border-color 200ms ease-out;
 
             &.other-month {
                 opacity: 0.4;
