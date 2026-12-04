@@ -60,6 +60,56 @@ class WorkspaceBox : Gtk.Box {
         Object(gdkmonitor: gdkmonitor);
     }
 
+    // Helper function to compare workspaces, which are usually numbers but not always.
+    // Runs of numbers are compared in natural order.
+    private static int compare_workspaces_by_name(void* a, void* b) {
+        unowned string a_name = ((Workspace)a).name;
+        unowned string b_name = ((Workspace)b).name;
+
+        int i = 0;
+        int j = 0;
+        while (true) {
+            char ac = a_name[i];
+            char bc = b_name[j];
+
+            if (ac == 0 || bc == 0) {
+                return (int)ac - (int)bc;
+            }
+
+            if (ac.isdigit() && bc.isdigit()) {
+                int a_start = i;
+                int b_start = j;
+                while (a_name[i].isdigit()) i++;
+                while (b_name[j].isdigit()) j++;
+
+                // advance past leading zeroes
+                // but NOT past the final digit, so literal "0" stays put
+                while (a_start < i - 1 && a_name[a_start] == '0') a_start++;
+                while (b_start < j - 1 && b_name[b_start] == '0') b_start++;
+
+                int a_len = i - a_start;
+                int b_len = j - b_start;
+                // after stripping leading zeroes,
+                // the shorter number is always smaller
+                if (a_len != b_len) {
+                    return a_len < b_len ? -1 : 1;
+                }
+                // equal length, so just compare the digits
+                for (int k = 0; k < a_len; k++) {
+                    if (a_name[a_start + k] != b_name[b_start + k]) {
+                        return (int)a_name[a_start + k] - (int)b_name[b_start + k];
+                    }
+                }
+            } else {
+                if (ac != bc) {
+                    return (int)ac - (int)bc;
+                }
+                i++;
+                j++;
+            }
+        }
+    }
+
     construct {
         this.name = "workspaces";
         this.spacing = 4;
@@ -85,8 +135,7 @@ class WorkspaceBox : Gtk.Box {
     private void bind_workspaces_finish(Object? o, AsyncResult? res) {
         workspaces = manager.for_output(AstalWl4.find_output_by_gdk_monitor.end(res));
 
-        var sorter = new Gtk.StringSorter(new Gtk.PropertyExpression(typeof(Workspace), null, "name"));
-        sorter.collation = NONE;
+        var sorter = new Gtk.CustomSorter(WorkspaceBox.compare_workspaces_by_name);
         sorted_ws = new Gtk.SortListModel(workspaces, sorter);
 
         workspace_binding = new ModelBoxBinding<Object>(this, sorted_ws, create_workspace_button);
