@@ -64,7 +64,8 @@ class TrayBox : Gtk.Box {
     construct {
         service = AstalTray.get_default();
         items = new Gee.HashMap<string, TrayItem>();
-        spacing = 12;
+        add_css_class("icon-view-box");
+        name = "tray";
 
         foreach (var item in service.items) {
             on_added(item.item_id);

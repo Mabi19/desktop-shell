@@ -58,7 +58,6 @@ button.usage-badge {
 
 .icon-view-box {
     background-color: var(--view-bg-color);
-    border-radius: 1em;
 }
 
 #connectivity {
@@ -138,11 +137,26 @@ button.usage-badge {
 
 #workspaces {
     padding: 2px 12px;
+    border-radius: 1em;
+}
+
+#tray {
+    padding: 0;
+    border-radius: 6px;
 }
 
 .tray-item > button {
     background: transparent;
-    padding: 0;
+    padding: 0 6px;
+    border-radius: 6px;
+
+    &:hover {
+        background: #f8f8f828;
+    }
+
+    &:active, &:checked {
+        background-color: #f8f8f83c;
+    }
 }
 
 #audio-quick-menu .mute-button {
