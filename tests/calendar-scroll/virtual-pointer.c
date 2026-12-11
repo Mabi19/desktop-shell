@@ -115,20 +115,20 @@ static int run_scenario(void) {
         return 1;
     }
 
-    puts("1. Sub-threshold gesture: selected month should not change");
+    puts("1. Small gesture: the grid should follow briefly and settle back");
     smooth_gesture(2, 5);
-    puts("2. Smooth downward gesture: advance exactly one month");
-    smooth_gesture(5, 10);
-    puts("3. Long smooth downward gesture: advance exactly one month, not once per threshold");
+    puts("2. Slow downward drag: the grid should follow continuously before settling");
     smooth_gesture(5, 20);
-    puts("4. Smooth upward gesture: go back exactly one month");
-    smooth_gesture(-5, 10);
-    puts("5. Reversing below the threshold: selected month should not change");
+    puts("3. Long downward drag: the grid may cross multiple months without jumping");
+    smooth_gesture(5, 40);
+    puts("4. Upward drag: the grid should reverse direction immediately");
+    smooth_gesture(-5, 20);
+    puts("5. Reversing below a month boundary: the grid should settle back");
     reversing_gesture();
     puts("6. One wheel tick down and one up: selected month should not change overall");
     wheel_steps(1, 1);
     wheel_steps(-1, 1);
-    puts("Scenario complete: the net change from step 1 should be one month forward");
+    puts("Scenario complete: drag distance and fling velocity determine the final month");
     return 0;
 }
 
