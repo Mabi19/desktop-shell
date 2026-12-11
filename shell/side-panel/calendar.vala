@@ -378,6 +378,8 @@ class CalendarGridAnimator : Gtk.Widget {
 class CompactCalendar : Gtk.Box {
     private const int DAYS_IN_WEEK = 7;
     private const int WEEKS_SHOWN = 6;
+    private const double SMOOTH_SCROLL_THRESHOLD = 40;
+    private const double SMOOTH_WHEEL_THRESHOLD = 3;
 
     public DateTime selected_date { get; private set; }
 
@@ -387,6 +389,8 @@ class CompactCalendar : Gtk.Box {
     private Gtk.Stack month_stack;
     private Gtk.Label year_label;
     private CalendarGridAnimator grid_animator;
+    private double smooth_scroll_delta;
+    private bool smooth_scroll_finished;
 
     static construct {
         set_css_name("calendar");
@@ -467,8 +471,10 @@ class CompactCalendar : Gtk.Box {
         grid_animator.add_css_class("animation-bin");
         append(grid_animator);
 
-        var scroll_controller = new Gtk.EventControllerScroll(Gtk.EventControllerScrollFlags.VERTICAL | Gtk.EventControllerScrollFlags.DISCRETE);
+        var scroll_controller = new Gtk.EventControllerScroll(Gtk.EventControllerScrollFlags.VERTICAL);
         scroll_controller.scroll.connect(handle_scroll);
+        scroll_controller.scroll_begin.connect(handle_scroll_begin);
+        scroll_controller.scroll_end.connect(handle_scroll_end);
         add_controller(scroll_controller);
 
         set_date(new DateTime.now_local());
@@ -609,13 +615,62 @@ class CompactCalendar : Gtk.Box {
     }
 
     private bool handle_scroll(Gtk.EventControllerScroll? controller, double dx, double dy) {
-        if (dy < 0) {
-            handle_previous_month();
-        } else if (dy > 0) {
-            handle_next_month();
+        bool smooth = controller != null && controller.get_unit() == Gdk.ScrollUnit.SURFACE;
+        if (controller != null) {
+            var event = controller.get_current_event();
+            if (event is Gdk.ScrollEvent) {
+                var scroll_event = (Gdk.ScrollEvent)event;
+                if (scroll_event.is_stop()) {
+                    return true;
+                }
+                smooth = scroll_event.get_direction() == Gdk.ScrollDirection.SMOOTH;
+            }
+        }
+
+        if (!smooth) {
+            reset_smooth_scroll();
+            if (dy < 0) {
+                handle_previous_month();
+            } else if (dy > 0) {
+                handle_next_month();
+            }
+            return true;
+        }
+
+        // A smooth gesture changes exactly one month once it crosses the
+        // threshold. Remaining deltas and kinetic scrolling are ignored until
+        // scroll-end, so one physical gesture cannot restart the animation.
+        if (smooth_scroll_finished) {
+            return true;
+        }
+
+        smooth_scroll_delta += dy;
+        // GDK can report smooth input in either surface pixels or fractional
+        // wheel units, depending on the backend and input device.
+        double threshold = controller.get_unit() == Gdk.ScrollUnit.WHEEL ? SMOOTH_WHEEL_THRESHOLD : SMOOTH_SCROLL_THRESHOLD;
+        if (smooth_scroll_delta.abs() >= threshold) {
+            if (smooth_scroll_delta < 0) {
+                handle_previous_month();
+            } else {
+                handle_next_month();
+            }
+            smooth_scroll_finished = true;
         }
 
         return true;
+    }
+
+    private void handle_scroll_begin() {
+        reset_smooth_scroll();
+    }
+
+    private void handle_scroll_end() {
+        reset_smooth_scroll();
+    }
+
+    private void reset_smooth_scroll() {
+        smooth_scroll_delta = 0;
+        smooth_scroll_finished = false;
     }
 
     private void handle_day_activated(DateTime date) {
