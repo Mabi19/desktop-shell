@@ -61,7 +61,6 @@ class CalendarDayGrid : Gtk.Grid {
             day_dates[i] = date;
 
             var button = new Gtk.Button.with_label(date.get_day_of_month().to_string());
-            button.add_css_class("day");
             button.can_focus = false;
             button.focus_on_click = false;
             button.hexpand = true;
@@ -76,6 +75,7 @@ class CalendarDayGrid : Gtk.Grid {
     }
 
     public void update_start_date(DateTime date) {
+        add_css_class("recycling");
         _start_date = date;
         var current_date = date;
         for (int i = 0; i < day_dates.length; i++) {
@@ -112,6 +112,9 @@ class CalendarDayGrid : Gtk.Grid {
             } else {
                 button.add_css_class("other-month");
             }
+
+            // Add the state classes before installing transitions on new buttons.
+            button.add_css_class("day");
         }
     }
 
@@ -233,9 +236,6 @@ class CalendarGridAnimator : Gtk.Widget {
         this.settled_view = settled_view;
         drag_velocity = preserved_velocity;
         last_drag_time = 0;
-        // Recycling rows can change their month styling while they are still
-        // close to the viewport. Direct manipulation should not crossfade that.
-        primary.add_css_class("dragging");
         primary.set_context(month, selected_date);
         queue_allocate();
     }
@@ -565,6 +565,9 @@ class CalendarGridAnimator : Gtk.Widget {
 
         if (primary != null) {
             allocate_child(primary, primary_rows, primary_offset, width, height);
+            // Recycling suppression only applies to the style update caused by
+            // changing the strip's dates, not to ordinary drag-month changes.
+            primary.remove_css_class("recycling");
         }
     }
 
