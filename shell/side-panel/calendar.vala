@@ -233,6 +233,9 @@ class CalendarGridAnimator : Gtk.Widget {
         this.settled_view = settled_view;
         drag_velocity = preserved_velocity;
         last_drag_time = 0;
+        // Recycling rows can change their month styling while they are still
+        // close to the viewport. Direct manipulation should not crossfade that.
+        primary.add_css_class("dragging");
         primary.set_context(month, selected_date);
         queue_allocate();
     }
