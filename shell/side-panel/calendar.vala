@@ -139,6 +139,8 @@ class CalendarGridAnimator : Gtk.Widget {
     public const int DRAG_ROWS = 18;
     private const float ANIMATION_DURATION = 0.2f;
     private const float SPRING_OMEGA = 18;
+    private const double DRAG_SCROLL_SPEED = 1.5;
+    private const double MONTH_CHANGE_HYSTERESIS = 0.2;
 
     private CalendarDayGrid? primary;
     private int primary_rows = VISIBLE_ROWS;
@@ -241,7 +243,7 @@ class CalendarGridAnimator : Gtk.Widget {
         }
 
         double row_height = (double)get_height() / VISIBLE_ROWS;
-        double delta_rows = pixels / row_height;
+        double delta_rows = pixels * DRAG_SCROLL_SPEED / row_height;
         int64 now = get_monotonic_time();
         if (last_drag_time != 0) {
             double elapsed = (now - last_drag_time) / 1000000.0;
@@ -257,7 +259,7 @@ class CalendarGridAnimator : Gtk.Widget {
         primary_offset += (float)delta_rows;
         normalize_drag_strip();
         queue_allocate();
-        return nearest_drag_month(primary_offset);
+        return nearest_drag_month(primary_offset, true);
     }
 
     public void update_drag_context(DateTime month, DateTime selected_date, CalendarDayGrid settled_view) {
@@ -327,7 +329,7 @@ class CalendarGridAnimator : Gtk.Widget {
         primary.set_context(drag_month, drag_selected_date);
     }
 
-    private DateTime nearest_drag_month(double offset) {
+    private DateTime nearest_drag_month(double offset, bool hysteresis = false) {
         DateTime nearest = drag_month;
         double nearest_distance = double.MAX;
         for (int difference = -6; difference <= 6; difference++) {
@@ -336,6 +338,15 @@ class CalendarGridAnimator : Gtk.Widget {
             if (distance < nearest_distance) {
                 nearest = candidate;
                 nearest_distance = distance;
+            }
+        }
+
+        if (hysteresis) {
+            double current_distance = (drag_month_row(drag_month) - offset).abs();
+            // Small touchpad direction fluctuations should not repeatedly
+            // crossfade the month styling around the exact midpoint.
+            if (current_distance <= nearest_distance + MONTH_CHANGE_HYSTERESIS) {
+                return drag_month;
             }
         }
         return nearest;
