@@ -447,6 +447,22 @@ class CompactCalendar : Gtk.Box {
         separator.margin_end = 2;
         append(separator);
 
+        week_start = get_locale_week_start();
+        var weekday_grid = new Gtk.Grid();
+        weekday_grid.column_homogeneous = true;
+        weekday_grid.add_css_class("weekday-grid");
+
+        var sunday = new DateTime.local(2024, 1, 7, 0, 0, 0);
+        for (int column = 0; column < DAYS_IN_WEEK; column++) {
+            var weekday = sunday.add_days((week_start + column) % DAYS_IN_WEEK);
+            var label = new Gtk.Label(weekday.format("%a"));
+            label.add_css_class("weekday");
+            label.xalign = 0.5f;
+            label.hexpand = true;
+            weekday_grid.attach(label, column, 0);
+        }
+        append(weekday_grid);
+
         grid_animator = new CalendarGridAnimator();
         grid_animator.add_css_class("animation-bin");
         append(grid_animator);
@@ -509,7 +525,6 @@ class CompactCalendar : Gtk.Box {
         if (!has_selected_date) {
             selected_date = date;
             displayed_month = new DateTime.local(date.get_year(), date.get_month(), 1, 0, 0, 0);
-            week_start = get_locale_week_start();
             has_selected_date = true;
 
             update_header();
