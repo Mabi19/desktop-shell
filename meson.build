@@ -1,4 +1,4 @@
-project('mabi-shell', 'vala', default_options: ['warning_level=3'], version: '0.1')
+project('mabi-shell', 'vala', 'c', default_options: ['warning_level=3'], version: '0.1')
 
 prefix = get_option('prefix')
 pkgdatadir = prefix / get_option('datadir') / meson.project_name()
@@ -35,6 +35,7 @@ libnma_gtk4_dep = declare_dependency(dependencies: dependency('libnma-gtk4'))
 
 style_context_shim_dep = meson.get_compiler('vala').find_library('style-context-shim', dirs: vapi_dir)
 
+subdir('protocols')
 subdir('shell')
 
 install_data(files('hyprland.lua'), install_dir: pkgdatadir)

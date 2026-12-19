@@ -72,6 +72,9 @@ shell_src = files(
     'bar/time-button.vala',
     'bar/tray.vala',
     'bar/workspaces.vala',
+    'focus-grab/context.vala',
+    'focus-grab/grab.vala',
+    'focus-grab/manager.vala',
     'osd/osd.vala',
     'service/bluetooth.vala',
     'service/idle.vala',
@@ -116,8 +119,9 @@ executable(
         astal_tray_dep,
         astal_wl_dep, # Not needed once the deps files come in I think.
         astal_wl4_dep,
-        wl_dep, # Same as above.
-        gtk_wl_dep, # For debugging.
+        wl_dep,
+        gtk_wl_dep,
+        protocol_deps,
         astal_workspace_dep,
         astal_wp_dep,
         adw_dep,

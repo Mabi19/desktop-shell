@@ -6,6 +6,7 @@ class MabiShell : Adw.Application {
     private ListModel monitor_model;
     public Gee.HashMap<Gdk.Monitor, Gee.List<Gtk.Window> > windows;
     public Gdk.Monitor? primary_monitor { get; private set; }
+    public HyprlandFocusGrab.GrabContext grab_context;
 
     private ShellStyleManager styles;
     private ShellIPCService? ipc_service = null;
@@ -22,9 +23,11 @@ class MabiShell : Adw.Application {
         var bar = new Bar(mon);
         bar.present();
         list.add(bar);
+        grab_context.add(bar);
         var side_panel = new RightPopupWindow(mon);
         side_panel.present();
         list.add(side_panel);
+        grab_context.add(side_panel);
 
         windows.set(mon, list);
         mon.invalidate.connect(() => {
@@ -33,6 +36,9 @@ class MabiShell : Adw.Application {
             windows.unset(mon, out mon_list);
             foreach (var window in mon_list) {
                 window.destroy();
+            }
+            if (!is_any_side_panel_shown()) {
+                grab_context.active = false;
             }
         });
     }
@@ -63,6 +69,71 @@ class MabiShell : Adw.Application {
         }
     }
 
+    private RightPopupWindow? get_side_panel_window(Gdk.Monitor gdkmonitor) {
+        var mon_windows = windows.get(gdkmonitor);
+        if (mon_windows == null) {
+            return null;
+        }
+        return mon_windows.first_match((win) => win is RightPopupWindow) as RightPopupWindow;
+    }
+
+    private bool is_any_side_panel_shown() {
+        foreach (var mon_list in windows.values) {
+            foreach (var window in mon_list) {
+                if (window is RightPopupWindow && ((RightPopupWindow)window).side_panel_shown) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void hide_all_side_panels() {
+        foreach (var mon_list in windows.values) {
+            foreach (var window in mon_list) {
+                if (window is RightPopupWindow) {
+                    ((RightPopupWindow)window).side_panel_shown = false;
+                }
+            }
+        }
+    }
+
+    public void hide_side_panel() {
+        hide_all_side_panels();
+        grab_context.active = false;
+    }
+
+    public bool set_side_panel_shown(Gdk.Monitor gdkmonitor, bool shown) {
+        var side_panel_window = get_side_panel_window(gdkmonitor);
+        if (side_panel_window == null) {
+            warning("Couldn't find side panel window");
+            return false;
+        }
+
+        if (shown) {
+            if (!side_panel_window.side_panel_shown) {
+                hide_all_side_panels();
+                side_panel_window.side_panel_shown = true;
+            }
+            grab_context.active = true;
+        } else {
+            side_panel_window.side_panel_shown = false;
+            if (!is_any_side_panel_shown()) {
+                grab_context.active = false;
+            }
+        }
+        return true;
+    }
+
+    public bool toggle_side_panel(Gdk.Monitor gdkmonitor) {
+        var side_panel_window = get_side_panel_window(gdkmonitor);
+        if (side_panel_window == null) {
+            warning("Couldn't find side panel window to show");
+            return false;
+        }
+        return set_side_panel_shown(gdkmonitor, !side_panel_window.side_panel_shown);
+    }
+
     public override void activate() {
         if (display != null) {
             return;
@@ -80,6 +151,9 @@ class MabiShell : Adw.Application {
 
         monitor_model = display.get_monitors();
         recompute_primary_monitor();
+
+        grab_context = new HyprlandFocusGrab.GrabContext();
+        grab_context.cleared.connect(hide_side_panel);
 
         windows = new Gee.HashMap<Gdk.Monitor, Gee.List<Gtk.Window> >();
         Gdk.Monitor? mon;
@@ -124,6 +198,9 @@ class MabiShell : Adw.Application {
     }
 
     public override void shutdown() {
+        if (grab_context != null) {
+            grab_context.active = false;
+        }
         foreach (var win_list in windows.values) {
             foreach (var window in win_list) {
                 window.destroy();

@@ -226,31 +226,26 @@ class ShellIPCService : Object {
             return "usage: side-panel <show|hide|toggle> <monitor>";
         }
 
-        foreach (var entry in MabiShell.instance.windows.entries) {
-            if (entry.key.connector != args[2]) {
+        foreach (var mon in MabiShell.instance.windows.keys) {
+            if (mon.connector != args[2]) {
                 continue;
             }
 
-            var window = entry.value.first_match((win) => win is RightPopupWindow);
-            if (window == null) {
-                return "error: side panel not found";
-            }
-
-            var side_panel = (RightPopupWindow)window;
+            bool ok;
             switch (args[1]) {
             case "show":
-                side_panel.side_panel_shown = true;
+                ok = MabiShell.instance.set_side_panel_shown(mon, true);
                 break;
             case "hide":
-                side_panel.side_panel_shown = false;
+                ok = MabiShell.instance.set_side_panel_shown(mon, false);
                 break;
             case "toggle":
-                side_panel.side_panel_shown = !side_panel.side_panel_shown;
+                ok = MabiShell.instance.toggle_side_panel(mon);
                 break;
             default:
                 return "error: unknown side panel command";
             }
-            return "ok";
+            return ok ? "ok" : "error: side panel not found";
         }
 
         return "error: monitor not found";
