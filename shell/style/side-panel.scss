@@ -92,6 +92,10 @@ side-panel {
             opacity: 0.7;
         }
 
+        .day-grid.recycling .day {
+            transition: none;
+        }
+
         .day {
             padding: 2px;
             border: none;

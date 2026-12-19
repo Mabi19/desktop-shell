@@ -7,6 +7,47 @@ private extern const int NL_TIME_FIRST_WEEKDAY;
 [CCode(cname = "_NL_TIME_WEEK_1STDAY", cheader_filename = "langinfo.h")]
 private extern const int NL_TIME_WEEK_1STDAY;
 
+private const int DAYS_IN_WEEK = 7;
+private const int WEEKS_SHOWN = 6;
+
+private static DateTime month_start(DateTime date) {
+    return new DateTime.local(date.get_year(), date.get_month(), 1, 0, 0, 0);
+}
+
+private static int month_index(DateTime date) {
+    return date.get_year() * 12 + date.get_month() - 1;
+}
+
+private static int months_between(DateTime start, DateTime end) {
+    return month_index(end) - month_index(start);
+}
+
+private static bool same_day(DateTime first, DateTime second) {
+    return first.get_year() == second.get_year()
+           && first.get_day_of_year() == second.get_day_of_year();
+}
+
+private static bool same_month(DateTime first, DateTime second) {
+    return first.get_year() == second.get_year()
+           && first.get_month() == second.get_month();
+}
+
+private static DateTime grid_start(DateTime month, int week_start) {
+    int first_weekday = month.get_day_of_week() % DAYS_IN_WEEK;
+    int leading_days = (first_weekday - week_start + DAYS_IN_WEEK) % DAYS_IN_WEEK;
+    return month.add_days(-leading_days);
+}
+
+private static int weeks_between(DateTime start, DateTime end) {
+    // Calendar days, rather than elapsed 24-hour periods, keep this correct
+    // when the interval crosses a daylight-saving-time transition.
+    var start_date = GLib.Date();
+    start_date.set_dmy((GLib.DateDay)start.get_day_of_month(), start.get_month(), (GLib.DateYear)start.get_year());
+    var end_date = GLib.Date();
+    end_date.set_dmy((GLib.DateDay)end.get_day_of_month(), end.get_month(), (GLib.DateYear)end.get_year());
+    return (int)((int64)end_date.get_julian() - (int64)start_date.get_julian()) / DAYS_IN_WEEK;
+}
+
 /**
  * A helper widget to display an arbitrary calendar grid.
  * Supports varying row counts because animations don't always
@@ -25,7 +66,11 @@ class CalendarDayGrid : Gtk.Grid {
         construct { _selected_date = value; }
     }
 
-    public DateTime start_date { get; construct; }
+    private DateTime _start_date;
+    public DateTime start_date {
+        get { return _start_date; }
+        construct { _start_date = value; }
+    }
     public int row_count { get; construct; }
 
     private Gtk.Button[] day_buttons;
@@ -48,7 +93,7 @@ class CalendarDayGrid : Gtk.Grid {
         hexpand = true;
         add_css_class("day-grid");
 
-        int day_count = row_count * 7;
+        int day_count = row_count * DAYS_IN_WEEK;
         day_buttons = new Gtk.Button[day_count];
         day_dates = new DateTime[day_count];
 
@@ -57,18 +102,33 @@ class CalendarDayGrid : Gtk.Grid {
             day_dates[i] = date;
 
             var button = new Gtk.Button.with_label(date.get_day_of_month().to_string());
-            button.add_css_class("day");
             button.can_focus = false;
             button.focus_on_click = false;
             button.hexpand = true;
             button.clicked.connect(handle_day_clicked);
             day_buttons[i] = button;
-            attach(button, i % 7, i / 7);
+            attach(button, i % DAYS_IN_WEEK, i / DAYS_IN_WEEK);
 
             date = date.add_days(1);
         }
 
         set_context(displayed_month, selected_date);
+        // Install transitions only after the initial state classes are in place.
+        foreach (var button in day_buttons) {
+            button.add_css_class("day");
+        }
+    }
+
+    public void reset(DateTime date, DateTime month, DateTime selected) {
+        add_css_class("recycling");
+        _start_date = date;
+        var current_date = date;
+        for (int i = 0; i < day_dates.length; i++) {
+            day_dates[i] = current_date;
+            day_buttons[i].label = current_date.get_day_of_month().to_string();
+            current_date = current_date.add_days(1);
+        }
+        set_context(month, selected);
     }
 
     public void set_context(DateTime month, DateTime selected) {
@@ -92,17 +152,12 @@ class CalendarDayGrid : Gtk.Grid {
                 button.remove_css_class("today");
             }
 
-            if (date.get_year() == month.get_year() && date.get_month() == month.get_month()) {
+            if (same_month(date, month)) {
                 button.remove_css_class("other-month");
             } else {
                 button.add_css_class("other-month");
             }
         }
-    }
-
-    private static bool same_day(DateTime first, DateTime second) {
-        return first.get_year() == second.get_year()
-               && first.get_day_of_year() == second.get_day_of_year();
     }
 
     private void handle_day_clicked(Gtk.Button button) {
@@ -115,45 +170,78 @@ class CalendarDayGrid : Gtk.Grid {
     }
 }
 
+enum CalendarAnimationState {
+    IDLE,
+    TIMED,
+    DRAGGING,
+    SPRING,
+}
+
 /**
  * Displays six rows of a CalendarDayGrid and animates between month views.
  * Offsets are expressed in rows: positive offsets move the grid upwards.
  */
 class CalendarGridAnimator : Gtk.Widget {
-    private const int VISIBLE_ROWS = 6;
-    private const float ANIMATION_DURATION = 0.2f;
+    private const int VISIBLE_ROWS = WEEKS_SHOWN;
+    private const int DRAG_ROWS = 3 * VISIBLE_ROWS;
+    private const int RECYCLE_ROWS = VISIBLE_ROWS;
+    private const int BUFFER_ROWS = 3;
+    private const double ANIMATION_DURATION = 0.2;
+    private const double SPRING_OMEGA = 18;
+    private const double DRAG_SCROLL_SPEED = 1.5;
+    private const double MONTH_CHANGE_HYSTERESIS = 0.2;
 
+    public int week_start { get; construct; }
+
+    private CalendarAnimationState state = CalendarAnimationState.IDLE;
     private CalendarDayGrid? primary;
-    private int primary_rows = VISIBLE_ROWS;
+    private CalendarDayGrid? secondary;
+    private CalendarDayGrid? settled_view;
+
     private float primary_offset;
     private float primary_start;
     private float primary_end;
-
-    private CalendarDayGrid? secondary;
-    private int secondary_rows = VISIBLE_ROWS;
     private float secondary_start;
     private float secondary_end;
 
-    private DateTime? target_month;
-    private DateTime? target_date;
     private bool target_pending;
-    private CalendarDayGrid? settled_view;
-
     private int64 animation_start;
     private uint animation_tick_id;
+
+    private double velocity;
+    private double spring_displacement;
+    private double spring_coefficient;
+    private int64 last_drag_time;
+    private DateTime drag_anchor_date;
+
+    public signal void day_activated(DateTime date);
+    public signal void date_changed(DateTime date);
+
+    public CalendarGridAnimator(int week_start) {
+        Object(week_start: week_start);
+    }
 
     construct {
         // Off-screen strip rows must not draw or receive input over the header.
         overflow = Gtk.Overflow.HIDDEN;
     }
 
-    public void set_content(CalendarDayGrid grid) {
+    private CalendarDayGrid create_grid(DateTime month, DateTime selected, DateTime start_date, int row_count) {
+        var grid = new CalendarDayGrid(month, selected, start_date, row_count);
+        grid.day_activated.connect(handle_day_activated);
+        return grid;
+    }
+
+    private CalendarDayGrid create_month_grid(DateTime month, DateTime selected) {
+        return create_grid(month, selected, grid_start(month, week_start), WEEKS_SHOWN);
+    }
+
+    public void set_content(DateTime month, DateTime selected) {
         settle_animation();
         detach_primary();
 
-        primary = grid;
+        primary = create_month_grid(month, selected);
         primary.set_parent(this);
-        primary_rows = grid.row_count;
         primary_start = 0;
         primary_end = 0;
         primary_offset = 0;
@@ -161,47 +249,234 @@ class CalendarGridAnimator : Gtk.Widget {
         queue_resize();
     }
 
-    public void update_context(DateTime month, DateTime selected_date) {
-        settle_animation();
-        if (primary != null) {
-            primary.set_context(month, selected_date);
+    public void animate_to(DateTime previous_month, DateTime previous_date, DateTime month, DateTime selected) {
+        int month_difference = months_between(previous_month, month);
+        if (month_difference == 0) {
+            settle_animation();
+            if (primary != null) {
+                primary.set_context(month, selected);
+            }
+            return;
+        }
+
+        if (month_difference == 1 || month_difference == -1) {
+            animate_strip(previous_month, previous_date, month, selected, month_difference);
+        } else {
+            animate_replace(month, selected, month_difference > 0 ? 1 : -1);
         }
     }
 
-    public void animate_strip(CalendarDayGrid grid, CalendarDayGrid settled_view, int start_offset, int end_offset, DateTime target_month, DateTime target_date) {
+    private void animate_strip(DateTime previous_month, DateTime previous_date, DateTime month, DateTime selected, int direction) {
         settle_animation();
         detach_primary();
 
-        this.settled_view = settled_view;
-        primary = grid;
-        primary.set_parent(this);
-        primary_rows = grid.row_count;
-        primary_start = start_offset;
-        primary_end = end_offset;
-        primary_offset = start_offset;
+        var earlier_month = direction == 1 ? previous_month : month;
+        int row_shift = weeks_between(
+            grid_start(earlier_month, week_start),
+            grid_start(earlier_month.add_months(1), week_start)
+            );
 
-        this.target_month = target_month;
-        this.target_date = target_date;
+        primary = create_grid(
+            previous_month,
+            previous_date,
+            grid_start(earlier_month, week_start),
+            row_shift + WEEKS_SHOWN
+            );
+        primary.set_parent(this);
+        primary_start = direction == 1 ? 0 : row_shift;
+        primary_end = direction == 1 ? row_shift : 0;
+        primary_offset = primary_start;
+
+        settled_view = create_month_grid(month, selected);
         target_pending = true;
+        state = CalendarAnimationState.TIMED;
         begin_animation();
     }
 
-    public void animate_replace(CalendarDayGrid grid, int direction) {
+    private void animate_replace(DateTime month, DateTime selected, int direction) {
         settle_animation();
 
         secondary = primary;
-        secondary_rows = primary_rows;
         secondary_start = primary_offset;
         secondary_end = secondary_start + direction * VISIBLE_ROWS;
 
-        primary = grid;
+        primary = create_month_grid(month, selected);
         primary.set_parent(this);
-        primary_rows = grid.row_count;
         primary_start = -direction * VISIBLE_ROWS;
         primary_end = 0;
         primary_offset = primary_start;
         target_pending = false;
+        state = CalendarAnimationState.TIMED;
         begin_animation();
+    }
+
+    public void begin_drag(DateTime month, DateTime selected) {
+        // One begin call per scroll event is harmless while actively dragging.
+        if (state == CalendarAnimationState.DRAGGING) {
+            return;
+        }
+
+        double preserved_velocity = state == CalendarAnimationState.SPRING ? velocity : 0;
+        if (state == CalendarAnimationState.SPRING) {
+            stop_animation_tick();
+        } else {
+            settle_animation();
+            detach_primary();
+
+            // Six rows before and after the viewport leave room to recycle in
+            // six-row increments without rebuilding the strip during a drag.
+            primary = create_grid(
+                month,
+                selected,
+                grid_start(month, week_start).add_days(-RECYCLE_ROWS * DAYS_IN_WEEK),
+                DRAG_ROWS
+                );
+            primary.set_parent(this);
+            primary_offset = VISIBLE_ROWS;
+            settled_view = create_month_grid(month, selected);
+        }
+
+        state = CalendarAnimationState.DRAGGING;
+        target_pending = false;
+        primary_start = primary_offset;
+        primary_end = primary_offset;
+        animation_start = 0;
+        drag_anchor_date = selected;
+        velocity = preserved_velocity;
+        last_drag_time = 0;
+        queue_allocate();
+    }
+
+    public void drag_by_pixels(double pixels) {
+        if (state != CalendarAnimationState.DRAGGING || primary == null || get_height() == 0) {
+            return;
+        }
+
+        double row_height = (double)get_height() / VISIBLE_ROWS;
+        double delta_rows = pixels * DRAG_SCROLL_SPEED / row_height;
+        int64 now = get_monotonic_time();
+        if (last_drag_time != 0) {
+            double elapsed = (now - last_drag_time) / 1000000.0;
+            if (elapsed > 0 && elapsed < 0.1) {
+                double instantaneous_velocity = delta_rows / elapsed;
+                velocity = velocity * 0.7 + instantaneous_velocity * 0.3;
+            } else if (elapsed >= 0.1) {
+                velocity = 0;
+            }
+        }
+        last_drag_time = now;
+
+        primary_offset += (float)delta_rows;
+        normalize_drag_strip();
+        queue_allocate();
+        set_drag_month(nearest_drag_month(primary_offset, true));
+    }
+
+    public void end_drag() {
+        if (state != CalendarAnimationState.DRAGGING || primary == null) {
+            return;
+        }
+
+        if (last_drag_time != 0 && get_monotonic_time() - last_drag_time >= 100000) {
+            velocity = 0;
+        }
+
+        // Include a short fling projection when choosing the destination, but
+        // let the critically damped spring handle the actual remaining motion.
+        double projected_offset = primary_offset + velocity * 0.12;
+        var target_month = nearest_drag_month(projected_offset);
+        set_drag_month(target_month);
+
+        primary_start = primary_offset;
+        primary_end = drag_month_row(target_month);
+        spring_displacement = primary_start - primary_end;
+        spring_coefficient = velocity + SPRING_OMEGA * spring_displacement;
+
+        var settings = Gtk.Settings.get_default();
+        if (settings != null && !settings.gtk_enable_animations) {
+            primary_offset = primary_end;
+            finish_animation();
+            return;
+        }
+
+        state = CalendarAnimationState.SPRING;
+        animation_start = 0;
+        animation_tick_id = add_tick_callback(animation_tick);
+        queue_allocate();
+    }
+
+    private void set_drag_month(DateTime month) {
+        if (primary == null || same_month(month, primary.displayed_month)) {
+            return;
+        }
+
+        // Always calculate from the gesture's original date so month-end
+        // clamping does not accumulate while crossing several months.
+        var selected = drag_anchor_date.add_months(months_between(month_start(drag_anchor_date), month));
+        primary.set_context(month, selected);
+        if (settled_view != null) {
+            settled_view.reset(grid_start(month, week_start), month, selected);
+        }
+        date_changed(selected);
+    }
+
+    private void normalize_drag_strip() {
+        // Keep three buffer rows on either side of the six-row viewport. The
+        // buttons are recycled in six-week increments, so dragging is unbounded.
+        // Rebase motion endpoints with the viewport to preserve spring motion.
+        while (primary_offset < BUFFER_ROWS) {
+            primary.reset(
+                primary.start_date.add_days(-RECYCLE_ROWS * DAYS_IN_WEEK),
+                primary.displayed_month,
+                primary.selected_date
+                );
+            primary_offset += RECYCLE_ROWS;
+            primary_start += RECYCLE_ROWS;
+            primary_end += RECYCLE_ROWS;
+        }
+        while (primary_offset > DRAG_ROWS - VISIBLE_ROWS - BUFFER_ROWS) {
+            primary.reset(
+                primary.start_date.add_days(RECYCLE_ROWS * DAYS_IN_WEEK),
+                primary.displayed_month,
+                primary.selected_date
+                );
+            primary_offset -= RECYCLE_ROWS;
+            primary_start -= RECYCLE_ROWS;
+            primary_end -= RECYCLE_ROWS;
+        }
+    }
+
+    private DateTime nearest_drag_month(double offset, bool hysteresis = false) {
+        DateTime current_month = primary.displayed_month;
+        // The nearest grid start belongs to the month containing the nearest
+        // row's date or one of its neighbors. This remains unbounded even if a
+        // single delta or fling projection crosses many months.
+        var row_date = primary.start_date.add_days((int)Math.round(offset) * DAYS_IN_WEEK);
+        var approximate_month = month_start(row_date);
+        DateTime nearest = current_month;
+        double nearest_distance = double.MAX;
+        for (int difference = -1; difference <= 1; difference++) {
+            var candidate = approximate_month.add_months(difference);
+            double distance = (drag_month_row(candidate) - offset).abs();
+            if (distance < nearest_distance) {
+                nearest = candidate;
+                nearest_distance = distance;
+            }
+        }
+
+        if (hysteresis) {
+            double current_distance = (drag_month_row(current_month) - offset).abs();
+            // Small touchpad direction fluctuations should not repeatedly
+            // crossfade the month styling around the exact midpoint.
+            if (current_distance <= nearest_distance + MONTH_CHANGE_HYSTERESIS) {
+                return current_month;
+            }
+        }
+        return nearest;
+    }
+
+    private int drag_month_row(DateTime month) {
+        return weeks_between(primary.start_date, grid_start(month, week_start));
     }
 
     private void detach_primary() {
@@ -225,49 +500,67 @@ class CalendarGridAnimator : Gtk.Widget {
 
     private bool animation_tick(Gtk.Widget widget, Gdk.FrameClock frame_clock) {
         if (animation_start == 0) {
-            // Render one frame with the old context before changing CSS classes.
+            // Timed strips render one frame with the old context before changing
+            // CSS classes. Springs also use this as their integration epoch.
             animation_start = frame_clock.get_frame_time();
             return Source.CONTINUE;
         }
 
-        apply_target_context();
+        double elapsed = (frame_clock.get_frame_time() - animation_start) / 1000000.0;
+        if (state == CalendarAnimationState.SPRING) {
+            double decay = Math.exp(-SPRING_OMEGA * elapsed);
+            double transient = (spring_displacement + spring_coefficient * elapsed) * decay;
+            primary_offset = (float)(primary_end + transient);
+            velocity = (spring_coefficient - SPRING_OMEGA * (spring_displacement + spring_coefficient * elapsed)) * decay;
+            normalize_drag_strip();
 
-        int64 elapsed = frame_clock.get_frame_time() - animation_start;
-        float progress = (elapsed / 1000000.0f / ANIMATION_DURATION).clamp(0, 1);
-        float eased_progress = Easing.ease_out_cubic(progress);
-        primary_offset = primary_start + (primary_end - primary_start) * eased_progress;
-
-        if (progress >= 1) {
-            animation_tick_id = 0;
-            finish_animation();
-            return Source.REMOVE;
+            bool settled = (primary_offset - primary_end).abs() < 0.001 && velocity.abs() < 0.01;
+            if (!((settled && elapsed > 0.05) || elapsed >= 1.5)) {
+                queue_allocate();
+                return Source.CONTINUE;
+            }
+        } else {
+            apply_target_context();
+            float progress = ((float)(elapsed / ANIMATION_DURATION)).clamp(0, 1);
+            float eased_progress = Easing.ease_out_cubic(progress);
+            primary_offset = primary_start + (primary_end - primary_start) * eased_progress;
+            if (progress < 1) {
+                queue_allocate();
+                return Source.CONTINUE;
+            }
         }
 
-        queue_allocate();
-        return Source.CONTINUE;
+        primary_offset = primary_end;
+        animation_tick_id = 0;
+        finish_animation();
+        return Source.REMOVE;
     }
 
-    private void settle_animation() {
+    private void stop_animation_tick() {
         if (animation_tick_id != 0) {
             remove_tick_callback(animation_tick_id);
             animation_tick_id = 0;
         }
+    }
+
+    private void settle_animation() {
+        stop_animation_tick();
         finish_animation();
     }
 
     private void finish_animation() {
         apply_target_context();
         primary_offset = primary_end;
+        velocity = 0;
 
         if (settled_view != null) {
             // Do not leave the resting calendar on a fractional strip transform.
             // Besides being unnecessary after the animation, it can leave faint
             // row artifacts at the viewport edge on subsequent redraws.
-            primary.unparent();
+            detach_primary();
             primary = settled_view;
             settled_view = null;
             primary.set_parent(this);
-            primary_rows = primary.row_count;
             primary_start = 0;
             primary_end = 0;
             primary_offset = 0;
@@ -278,14 +571,24 @@ class CalendarGridAnimator : Gtk.Widget {
             secondary = null;
         }
 
+        state = CalendarAnimationState.IDLE;
+        target_pending = false;
         animation_start = 0;
         queue_allocate();
     }
 
     private void apply_target_context() {
-        if (target_pending && primary != null) {
-            primary.set_context(target_month, target_date);
+        if (target_pending && primary != null && settled_view != null) {
+            primary.set_context(settled_view.displayed_month, settled_view.selected_date);
             target_pending = false;
+        }
+    }
+
+    private void measure_child(CalendarDayGrid child, Gtk.Orientation orientation, int for_size, out int minimum, out int natural) {
+        child.measure(orientation, for_size, out minimum, out natural, null, null);
+        if (orientation == Gtk.Orientation.VERTICAL) {
+            minimum = minimum * VISIBLE_ROWS / child.row_count;
+            natural = natural * VISIBLE_ROWS / child.row_count;
         }
     }
 
@@ -295,24 +598,14 @@ class CalendarGridAnimator : Gtk.Widget {
         minimum_baseline = -1;
         natural_baseline = -1;
 
-        if (primary == null) {
-            return;
-        }
-
-        primary.measure(orientation, for_size, out minimum, out natural, null, null);
-        if (orientation == Gtk.Orientation.VERTICAL) {
-            minimum = minimum * VISIBLE_ROWS / primary_rows;
-            natural = natural * VISIBLE_ROWS / primary_rows;
+        if (primary != null) {
+            measure_child(primary, orientation, for_size, out minimum, out natural);
         }
 
         if (secondary != null) {
             int secondary_minimum;
             int secondary_natural;
-            secondary.measure(orientation, for_size, out secondary_minimum, out secondary_natural, null, null);
-            if (orientation == Gtk.Orientation.VERTICAL) {
-                secondary_minimum = secondary_minimum * VISIBLE_ROWS / secondary_rows;
-                secondary_natural = secondary_natural * VISIBLE_ROWS / secondary_rows;
-            }
+            measure_child(secondary, orientation, for_size, out secondary_minimum, out secondary_natural);
             minimum = int.max(minimum, secondary_minimum);
             natural = int.max(natural, secondary_natural);
         }
@@ -322,17 +615,21 @@ class CalendarGridAnimator : Gtk.Widget {
         if (secondary != null) {
             float progress = (primary_offset - primary_start) / (primary_end - primary_start);
             float secondary_offset = secondary_start + (secondary_end - secondary_start) * progress;
-            allocate_child(secondary, secondary_rows, secondary_offset, width, height);
+            allocate_child(secondary, secondary_offset, width, height);
+            secondary.remove_css_class("recycling");
         }
 
         if (primary != null) {
-            allocate_child(primary, primary_rows, primary_offset, width, height);
+            allocate_child(primary, primary_offset, width, height);
+            // Recycling suppression only applies to the style update caused by
+            // changing the grid's dates, not to ordinary drag-month changes.
+            primary.remove_css_class("recycling");
         }
     }
 
-    private void allocate_child(CalendarDayGrid child, int rows, float offset, int width, int height) {
+    private void allocate_child(CalendarDayGrid child, float offset, int width, int height) {
         float row_height = (float)height / VISIBLE_ROWS;
-        int child_height = (int)Math.ceil(row_height * rows);
+        int child_height = (int)Math.ceil(row_height * child.row_count);
         var transform = new Gsk.Transform().translate(Graphene.Point() {
             x = 0,
             y = -offset * row_height
@@ -357,15 +654,13 @@ class CalendarGridAnimator : Gtk.Widget {
         snapshot.pop();
     }
 
+    private void handle_day_activated(DateTime date) {
+        day_activated(date);
+    }
+
     public override void dispose() {
-        if (animation_tick_id != 0) {
-            remove_tick_callback(animation_tick_id);
-            animation_tick_id = 0;
-        }
-        if (primary != null) {
-            primary.unparent();
-            primary = null;
-        }
+        stop_animation_tick();
+        detach_primary();
         if (secondary != null) {
             secondary.unparent();
             secondary = null;
@@ -376,14 +671,11 @@ class CalendarGridAnimator : Gtk.Widget {
 }
 
 class CompactCalendar : Gtk.Box {
-    private const int DAYS_IN_WEEK = 7;
-    private const int WEEKS_SHOWN = 6;
+    private const double SCROLL_WHEEL_PIXELS = 15;
 
     public DateTime selected_date { get; private set; }
 
     private bool has_selected_date;
-    private DateTime displayed_month;
-    private int week_start;
     private Gtk.Stack month_stack;
     private Gtk.Label year_label;
     private CalendarGridAnimator grid_animator;
@@ -447,7 +739,7 @@ class CompactCalendar : Gtk.Box {
         separator.margin_end = 2;
         append(separator);
 
-        week_start = get_locale_week_start();
+        int week_start = get_locale_week_start();
         var weekday_grid = new Gtk.Grid();
         weekday_grid.column_homogeneous = true;
         weekday_grid.add_css_class("weekday-grid");
@@ -463,12 +755,15 @@ class CompactCalendar : Gtk.Box {
         }
         append(weekday_grid);
 
-        grid_animator = new CalendarGridAnimator();
+        grid_animator = new CalendarGridAnimator(week_start);
         grid_animator.add_css_class("animation-bin");
+        grid_animator.day_activated.connect(handle_day_activated);
+        grid_animator.date_changed.connect(handle_animator_date_changed);
         append(grid_animator);
 
-        var scroll_controller = new Gtk.EventControllerScroll(Gtk.EventControllerScrollFlags.VERTICAL | Gtk.EventControllerScrollFlags.DISCRETE);
+        var scroll_controller = new Gtk.EventControllerScroll(Gtk.EventControllerScrollFlags.VERTICAL);
         scroll_controller.scroll.connect(handle_scroll);
+        scroll_controller.scroll_end.connect(handle_scroll_end);
         add_controller(scroll_controller);
 
         set_date(new DateTime.now_local());
@@ -506,90 +801,28 @@ class CompactCalendar : Gtk.Box {
         return button;
     }
 
-    private CalendarDayGrid create_grid(DateTime month, DateTime selected, DateTime start_date, int row_count) {
-        var grid = new CalendarDayGrid(month, selected, start_date, row_count);
-        grid.day_activated.connect(handle_day_activated);
-        return grid;
-    }
-
-    private int get_leading_days(DateTime month) {
-        int first_weekday = month.get_day_of_week() % DAYS_IN_WEEK;
-        return (first_weekday - week_start + DAYS_IN_WEEK) % DAYS_IN_WEEK;
-    }
-
-    private DateTime get_grid_start(DateTime month) {
-        return month.add_days(-get_leading_days(month));
-    }
-
     public void set_date(DateTime date, bool animate = true) {
-        if (!has_selected_date) {
+        if (has_selected_date && animate && same_day(selected_date, date)) {
+            return;
+        }
+
+        if (!has_selected_date || !animate) {
             selected_date = date;
-            displayed_month = new DateTime.local(date.get_year(), date.get_month(), 1, 0, 0, 0);
             has_selected_date = true;
-
             update_header();
-            grid_animator.set_content(create_grid(displayed_month, selected_date, get_grid_start(displayed_month), WEEKS_SHOWN));
-            return;
-        }
-
-        if (!animate) {
-            selected_date = date;
-            displayed_month = new DateTime.local(date.get_year(), date.get_month(), 1, 0, 0, 0);
-            update_header();
-            grid_animator.set_content(create_grid(displayed_month, selected_date, get_grid_start(displayed_month), WEEKS_SHOWN));
-            return;
-        }
-
-        if (same_day(selected_date, date)) {
+            grid_animator.set_content(month_start(date), date);
             return;
         }
 
         var previous_date = selected_date;
-        var previous_month = displayed_month;
         selected_date = date;
-        displayed_month = new DateTime.local(date.get_year(), date.get_month(), 1, 0, 0, 0);
         update_header();
-
-        int old_month_index = previous_month.get_year() * 12 + previous_month.get_month() - 1;
-        int new_month_index = displayed_month.get_year() * 12 + displayed_month.get_month() - 1;
-        int month_difference = new_month_index - old_month_index;
-
-        if (month_difference == 0) {
-            grid_animator.update_context(displayed_month, selected_date);
-            return;
-        }
-
-        if (month_difference == 1 || month_difference == -1) {
-            var earlier_month = month_difference == 1 ? previous_month : displayed_month;
-            int days_in_earlier_month = earlier_month.add_months(1).add_days(-1).get_day_of_month();
-            // The next month starts in the row immediately after its predecessor's
-            // first day, which is always four or five rows into the strip.
-            int row_shift = (get_leading_days(earlier_month) + days_in_earlier_month) / DAYS_IN_WEEK;
-            int start_offset = month_difference == 1 ? 0 : row_shift;
-            int end_offset = month_difference == 1 ? row_shift : 0;
-
-            var strip = create_grid(
-                previous_month,
-                previous_date,
-                get_grid_start(earlier_month),
-                row_shift + WEEKS_SHOWN
-                );
-            var settled_view = create_grid(displayed_month, selected_date, get_grid_start(displayed_month), WEEKS_SHOWN);
-            grid_animator.animate_strip(strip, settled_view, start_offset, end_offset, displayed_month, selected_date);
-        } else {
-            var grid = create_grid(displayed_month, selected_date, get_grid_start(displayed_month), WEEKS_SHOWN);
-            grid_animator.animate_replace(grid, month_difference > 0 ? 1 : -1);
-        }
+        grid_animator.animate_to(month_start(previous_date), previous_date, month_start(date), date);
     }
 
     private void update_header() {
-        month_stack.visible_child_name = displayed_month.get_month().to_string();
-        year_label.label = displayed_month.format("%Y");
-    }
-
-    private static bool same_day(DateTime first, DateTime second) {
-        return first.get_year() == second.get_year()
-               && first.get_day_of_year() == second.get_day_of_year();
+        month_stack.visible_child_name = selected_date.get_month().to_string();
+        year_label.label = selected_date.format("%Y");
     }
 
     private void handle_previous_month() {
@@ -608,14 +841,36 @@ class CompactCalendar : Gtk.Box {
         set_date(selected_date.add_years(1));
     }
 
-    private bool handle_scroll(Gtk.EventControllerScroll? controller, double dx, double dy) {
-        if (dy < 0) {
-            handle_previous_month();
-        } else if (dy > 0) {
-            handle_next_month();
+    private bool handle_scroll(Gtk.EventControllerScroll controller, double dx, double dy) {
+        bool smooth = controller.get_unit() == Gdk.ScrollUnit.SURFACE;
+        var event = controller.get_current_event();
+        if (event is Gdk.ScrollEvent) {
+            smooth = ((Gdk.ScrollEvent)event).get_direction() == Gdk.ScrollDirection.SMOOTH;
         }
 
+        if (!smooth) {
+            if (dy < 0) {
+                handle_previous_month();
+            } else if (dy > 0) {
+                handle_next_month();
+            }
+            return true;
+        }
+
+        grid_animator.begin_drag(month_start(selected_date), selected_date);
+        // Smooth wheel events, such as tablet wheels, still use click units.
+        double pixels = controller.get_unit() == Gdk.ScrollUnit.WHEEL ? dy * SCROLL_WHEEL_PIXELS : dy;
+        grid_animator.drag_by_pixels(pixels);
         return true;
+    }
+
+    private void handle_scroll_end() {
+        grid_animator.end_drag();
+    }
+
+    private void handle_animator_date_changed(DateTime date) {
+        selected_date = date;
+        update_header();
     }
 
     private void handle_day_activated(DateTime date) {
