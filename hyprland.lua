@@ -1,12 +1,3 @@
-hl.layer_rule({
-    name = "blur-osd",
-    match = {
-        namespace = "osd"
-    },
-    blur = true,
-    ignore_alpha = 0.5,
-})
-
 ---@param action "show"|"hide"|"toggle"
 ---@param monitor? HL.Monitor
 local function side_panel(action, monitor)
